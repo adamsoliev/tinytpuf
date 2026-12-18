@@ -2,7 +2,7 @@
 
 ## Problem Statement
 
-I want to serve nearest-neighbor search over 1 billion (`10^9`) 1024-dimensional `f32` vectors at 90–95%+ `recall@10` and `1K–10K QPS`.
+Say you want to serve nearest-neighbor search over 1 billion (`10^9`) 1024-dimensional `f32` vectors at 90–95%+ `recall@10` and `1K–10K QPS`.
 One vector is `4 KiB`, so the corpus is `4 TB`.
 
 Let's walk through six architectures in order, each forced by the wall the previous one hits.

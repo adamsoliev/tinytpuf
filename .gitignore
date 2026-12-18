@@ -8,3 +8,5 @@
 /results/*.jsonl
 !.vscode/
 !.vscode/launch.json
+!.claude/
+!.claude/**

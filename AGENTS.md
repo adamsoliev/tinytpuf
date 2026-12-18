@@ -2,7 +2,7 @@
 
 ## Mission and Scope
 
-Keep `tinytpuf` lean (target 10–15k LOC excluding tests) and deeply focused on object-storage-native ANN (unfiltered and filtered, warm and cold, strong and eventual, under continuous update/delete churn).
+Keep `tinytpuf` a tiny, high-performance implementation focused solely on the object-storage-native ANN query plan (target 10–15k LOC excluding tests), hugely inspired by turbopuffer's architecture and blog posts.
 Reject scope creep outside the docs (`docs/src/`): no FTS/BM25, `SparseKNN`, `Highlight`, `Fuzzy`, `GROUP BY`/`ORDER BY`, `Regex`/`Glob`, `patch_rows`/`patch_by_filter`/`delete_by_filter`, dynamic schemas, string document IDs, MUVERA, server-side `embed`, or multi-node routing.
 
 ## Pull Request Discipline
