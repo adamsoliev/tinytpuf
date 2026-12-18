@@ -31,6 +31,9 @@ Never enable simulation features in release builds; CI enforces this invariant.
 Tag every architectural mechanism in `docs/src/design.md` as **confirmed turbopuffer (with URL)**, **not disclosed by turbopuffer**, or **our choice**.
 Read arXiv papers from their TeX source (`https://arxiv.org/src/{arxiv_id}`, cached under `~/.cache/arxiv/{arxiv_id}`), follow every `\input` and `\include`, keep paper terminology, and explicitly list every deviation.
 In `docs/src/design.md`, write prose paragraphs with one sentence per line, plain text or Unicode math (never LaTeX), clean ASCII diagrams, and problem-to-mechanism ordering.
+Be ruthlessly concise: if a thing can be said in one word, use one word; if two words, two words; if one sentence, use one sentence, never two.
+Link sources inline as Markdown links instead of printing raw URLs, and omit metadata the reader can find by clicking the link.
+In napkin-math tables, round each metric to one clean order-of-magnitude number per cell.
 
 ## Local Feedback Loop and Linux Clippy Gate
 
