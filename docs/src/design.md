@@ -66,6 +66,34 @@ Similarly, `mmap` degrades sharply once working sets exceed DRAM because OS page
 We start with a small worker pool issuing aligned `pread` calls on Linux (with a portable `pread` fallback on macOS) and defer `io_uring` until hardware probes and profiles show syscall dispatch is an actual bottleneck (**our choice**).
 Before building engine internals, `tinytpuf-probe` measures the true ceilings of `c4d-standard-8-lssd` for DRAM bandwidth, AVX-512 `VPOPCNTDQ` throughput, `O_DIRECT` NVMe random and sequential I/O, and GCS HTTP/1.1 ranged-GET latency and concurrency (**our choice**).
 
+### Measured Day-0 Baselines on `c4d-standard-8-lssd`
+
+Running `tinytpuf-probe all` on `c4d-standard-8-lssd` in `us-central1-a` (AMD EPYC 9B45 Zen 5, 8 vCPUs, 31 GiB RAM, 1 × 375 GiB Local NVMe SSD at `/mnt/lssd`, commit `bc2e5dd6588b`) against `gs://mintpuf-bench-data/datasets/cohere-wiki-en-10m/vectors.f32` (40.96 GB) and `gs://mintpuf-e2e-test` established the following physical ceilings (**our choice**):
+
+```
+Subsystem / Workload                              Measured Ceiling (c4d-standard-8-lssd)
+------------------------------------------------  ------------------------------------------------
+RAM (512 MiB total; 256 MiB src fits in Zen5 L3)  163.1 GB/s 1T read; 52.1 GB/s 8T read; 31.1 GB/s 8T write
+RaBitQ B_q=4 scalar (1024-bit, 1T)                28.4M vec/s (35.2 ns/vec), 0 parity mismatches
+RaBitQ B_q=4 AVX-512 VPOPCNTDQ (1024-bit, 1T)     451.1M vec/s (2.22 ns/vec, 15.87x speedup!)
+RaBitQ B_q=4 AVX-512 VPOPCNTDQ (8 vCPUs)          622.0M vec/s (memory-bandwidth bound)
+NVMe O_DIRECT 128 KiB seq read / write            681.1 MB/s read / 351.9 MB/s write
+NVMe O_DIRECT 4 KiB rand read QD=1                14.5K IOPS, 0.064 ms p50 / 0.112 ms p99
+NVMe O_DIRECT 4 KiB rand read QD=8                113.4K IOPS (464.5 MB/s), 0.065 ms p50 / 0.117 ms p99
+NVMe O_DIRECT 4 KiB rand read QD=16 (ceiling)     166.7K IOPS (682.8 MB/s), 0.073 ms p50 / 0.238 ms p99
+NVMe O_DIRECT 4 KiB rand read QD=32 / QD=64       166.5K IOPS (saturated; p99 rises to 0.43 / 0.55 ms)
+NVMe O_DIRECT mixed 80/20 (16R 4K + 2W 128K)      17.4K read IOPS (0.99 ms p50 / 2.02 ms p99) + 315 MB/s W
+GCS HTTP/1.1 HEAD (warm strong 1-RTT floor)       28.5 ms p50 / 51.3 ms p99
+GCS HTTP/1.1 4 KiB ranged-GET (c=1 / c=32 / c=64) 118.5 ms / 99.5 ms / 98.0 ms p50 (up to 190 req/s)
+GCS HTTP/1.1 1 MiB ranged-GET (c=64)              292.8 MB/s aggregate (103.9 ms p50 / 352.2 ms p99)
+GCS HTTP/1.1 put_if_absent / put_if_generation    82.0 ms p50 / 75.5 ms p50
+```
+
+Three immediate engineering consequences follow from these counters.
+First, single-thread AVX-512 `VPOPCNTDQ` scans 15,000 RaBitQ vectors in ~33 microseconds (15.87x faster than scalar), so Phase 1 scoring is completely negligible relative to I/O.
+Second, `O_DIRECT` + `pread` saturates the single 375 GiB Local SSD hardware ceiling at QD=16 (166.7K IOPS and 682.8 MB/s), leaving no reason to add `io_uring` prematurely; however, unthrottled background writes (315 MB/s out of 352 MB/s ceiling) inflate 4 KiB random-read p99 by ~8.5x (0.24 ms to 2.02 ms), so `PageStore` in PR 3 must pace background cache-warming and compaction writes below ~100–150 MB/s.
+Third, the GCS `HEAD` p50 of 28.5 ms (p99 51.3 ms) directly anchors our warm strong latency floor, while 100 parallel cold 4 KiB ranged-GETs complete in ~100–350 ms over HTTP/1.1.
+
 ## Sans-IO Core and Irreversible Trait Boundaries
 
 Distributed object-storage engines fail in subtle ways under concurrent CAS conflicts, dropped HTTP responses after server-side commits, stale caches, and partial compactions.
