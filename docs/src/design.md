@@ -54,10 +54,10 @@ Cluster indexes (IVF, [SPFresh](https://arxiv.org/abs/2410.14452)) pack nearby v
 Nesting centroids with a `~100x` branching factor ([ANN v3](https://turbopuffer.com/blog/ann-v3)) fixes this:
 
 ```
-L1  1K centroids         (4 MB)    probe all    ->   4 MB (  1 GET)
-L2  100K centroids       (400 MB)  probe 100    ->  40 MB (100 GETs)
-L3  10M centroids        (40 GB)   probe 500    -> 200 MB (500 GETs)
-L4  1B vecs              (4 TB)    probe 500    -> 200 MB (500 GETs)
+Root centroids   1K   (4 MB)    probe all    ->   4 MB (  1 GET)
+Mid centroids    100K (400 MB)  probe 100    ->  40 MB (100 GETs)
+Leaf centroids   10M  (40 GB)   probe 500    -> 200 MB (500 GETs)
+Data vectors     1B   (4 TB)    probe 500    -> 200 MB (500 GETs)
 ```
 
 Cold queries take at most **4 parallel RTTs**, centroids add only `~1%` storage (`40.4 GB`), and probing `500` leaf clusters (`50,000` vectors = `0.005%` of the corpus) cuts reads per query from `4 TB` to `444 MB` (`9,000x` less).
@@ -72,7 +72,7 @@ At our `1K–10K QPS` target, this is still unaffordable.
 
 ## Case 4: Hierarchical ANN with Tiered Caching
 
-Pin L1–L3 centroids (`40.4 GB`) in DRAM and cache the `4 TB` of L4 vectors on Local NVMe inside one `64 GiB / 4.8 TB` node (`$800/mo`), keeping object storage (`$81/mo`) as the source of truth.
+Pin the centroid tree (`40.4 GB`) in DRAM and cache the `4 TB` of data vectors on Local NVMe inside one `64 GiB / 4.8 TB` node (`$800/mo`), keeping object storage (`$81/mo`) as the source of truth.
 
 Warm queries scan `244 MB` in DRAM (`~1 ms`) and read `200 MB` of leaf clusters from NVMe at `5 GB/s`, dropping latency to **`~40 ms`**.
 One node covers up to `25 QPS` (`~$900/mo`), still too expensive at our `1K–10K QPS` target.
@@ -81,36 +81,34 @@ NVMe bandwidth is the wall: every query drags `200 MB` of full `f32` vectors off
 
 ## Case 5: Hierarchical ANN + 1-Bit Quantization from Object Storage
 
-1-bit [RaBitQ](https://arxiv.org/abs/2405.12497) shrinks each `4 KiB` vector to `~150 B` (`128 B` bits + metadata, `~27x` smaller) with a confidence bound so [Dynamic Vector Rescoring](https://turbopuffer.com/blog/dynamic-vector-rescoring) fetches full `4 KiB` vectors for only `~100` survivors (`< 0.2%`).
-All four quantized levels total `152 GB` (`150 KB`, `15 MB`, `1.5 GB`, `150 GB`) alongside the `4 TB` raw vectors (`$83/mo`).
+1-bit quantization ([RaBitQ](https://arxiv.org/abs/2405.12497)) compresses each `32`-bit float dimension down to a single sign bit, shrinking a `4 KiB` vector to `~150 B` (`128 B` bit-vector + metadata, a `~27x` reduction).
+Across all four tree levels, the entire quantized index takes just `152 GB`, stored alongside the `4 TB` of raw vectors (`$83/mo`).
+Because 1-bit distances are approximate, search runs in two stages:
 
-On uncached object storage, transfer drops `26x` (`444 MB -> 17 MB`), yet latency barely moves (`~550 ms` across five `100 ms` RTTs — four quantized levels plus one rerank round trip).
-At `1 QPS`, `1` node costs `$2,000/mo`, `1,201` GETs/query cost `$1.25K/mo`, and idle storage is `$83/mo` — **`~$3.3K/mo`**, virtually unchanged from Case 3 because GET fees and RTTs dominate small reads.
-At `1K–10K QPS`, GET fees alone still explode to `$1.25M–$12.5M/mo`; quantization pays off only with tiered caching.
+- **Coarse tree traversal (`4` RTTs, `1,101` GETs):** Scans quantized clusters to narrow candidates down to the top `~100` survivors (`~16.5 MB` transferred).
+- **Exact rescoring (`1` RTT, `100` GETs):** Fetches the full `4 KiB` raw vectors for those `~100` survivors (`~0.4 MB`) via [dynamic rescoring](https://turbopuffer.com/blog/dynamic-vector-rescoring) to compute exact distances and recover accuracy.
+
+Cutting transfer from `444 MB` to `~17 MB` lifts one node to `~100 QPS` (**`~$127K/mo`**, almost all GET fees; **`~$3.3K/mo`** at `1 QPS`).
+Quantization cuts bandwidth, not request counts or round trips — it pays off only with tiered caching.
 
 ## Case 6: Hierarchical ANN + 1-Bit Quantization + Tiered Caching
 
-Now every level lands on the tier built for its size, and Terence's [case study](https://terencezl.github.io/blog/2026/02/03/case-study-turbopuffer-ann-v3/) exposes a key choice on where to put the `150 GB` of L4 RaBitQ codes.
-
-Pinning all `150 GB` of L4 codes in DRAM (as [ANN v3](https://turbopuffer.com/blog/ann-v3) does) forces a `256 GiB` RAM node (`$2,500/mo`) and leaves the `4 TB` NVMe SSD 99% idle on `400 KB/query` of rerank reads.
-Instead, keep L1–L3 centroids (`1.5 GB`) in DRAM and put the `150 GB` of L4 codes on Local NVMe next to the `4 TB` raw vectors:
+With caching enabled, the quantized centroid tree (`1.5 GB`) fits easily in DRAM while the `4 TB` of raw vectors stay on Local NVMe.
+The only placement choice is where to put the `150 GB` of quantized vector codes ([ANN v3](https://turbopuffer.com/blog/ann-v3) vs. Terence's [case study](https://terencezl.github.io/blog/2026/02/03/case-study-turbopuffer-ann-v3/)):
 
 ```
-L3 Cache (~200 MiB) : L1 (150 KB) + L2 (15 MB)             -> 600 GB/s
-DRAM     (1.5 GB)   : L3 quantized leaf centroids          -> 200 GB/s
-NVMe SSD (4.15 TB)  : L4 RaBitQ codes (7.5 MB/q) +         -> 5 GB/s
-                      4 TB raw f32 rerank (0.4 MB/q)       -> ~600 QPS/node
-Object Storage      : 4.15 TB source of truth ($83/mo)     -> 0 GETs warm
+L3 Cache : Root (150 KB) + Mid (15 MB)             -> 600 GB/s
+DRAM     : Leaf centroids (1.5 GB) [+ codes in 6b] -> 200 GB/s
+NVMe SSD : 4 TB raw vectors [+ codes in 6a]        -> 5 GB/s
+Obj Store: 4.15 TB source of truth ($83/mo)        -> 0 GETs warm
 ```
 
-Each warm query reads `7.5 MB` of L4 codes (`500 × 15 KB`) plus `0.4 MB` of raw rerank vectors (`100 × 4 KiB`) = **`7.9 MB`** from NVMe (`25x` less than Case 4).
-At `5 GB/s` NVMe that takes `~1.6 ms` (`~600 QPS` per node), while AVX-512 `VPOPCNTDQ` scores `100K` codes in `~0.2 ms` on one core, bringing warm latency to **`~5 ms`** (cold queries fall back to Case 5 at `~550 ms`).
+Two layouts cover our `1K–10K QPS` target:
 
-Idle storage is **`$83/mo`**, and two layouts cover our `1K–10K QPS` target:
-
-- **Case 6a (L4 on NVMe):** At `1K QPS`, `2` NVMe nodes cost **`~$1.7K/mo`** (`1` node covers `1 QPS` at `~$900/mo`).
-  At `10K QPS`, `79 GB/s` of NVMe bandwidth needs `16` nodes (**`~$13K/mo`**).
-- **Case 6b (L4 in DRAM):** Pinning L4 codes in `256 GiB` DRAM drops NVMe traffic to `400 KB/query` (`100` 4K IOs -> `~3,000 QPS/node`), costing **`~$2.5K/mo`** (`1` node) at `1K QPS` and flipping ahead at `10K QPS` on `3–4` nodes (**`~$8K–$10K/mo`**).
+- **Case 6a (codes on NVMe):** Cuts NVMe reads from `200 MB` (Case 4) to `~8 MB/query` (`7.5 MB` codes + `400 KB` rerank), bringing warm latency to **`~5 ms`** and capacity to `~600 QPS` per `$800/mo` node (`~$900/mo` at `1 QPS`).
+  At `1K QPS`, `2` nodes cost **`~$1.7K/mo`**; at `10K QPS`, `79 GB/s` of NVMe bandwidth needs `16` nodes (**`~$13K/mo`**).
+- **Case 6b (codes in DRAM):** Pinning vector codes in a `256 GiB` RAM node (`$2,500/mo`) cuts NVMe reads to `400 KB/query` (`100` 4K IOs -> `~3,000 QPS/node`, **`~4 ms`**).
+  One node costs **`~$2.5K/mo`** at `1K QPS` and flips ahead at `10K QPS` on `3–4` nodes (**`~$8K–$10K/mo`**).
 
 (Downcasting stored rerank vectors from `f32` to `f16` or `int8` cuts the `4 TB` SSD footprint another `2x–4x`.)
 
@@ -123,8 +121,8 @@ Idle storage is **`$83/mo`**, and two layouts cover our `1K–10K QPS` target:
 | 3 | Hierarchical ANN, object storage | ~650 ms | ~$3.2K/mo | ~$1.6M/mo | ~$16M/mo | GET fees & 4 RTTs |
 | 4 | Hierarchical ANN + cache | ~40 ms | ~$900/mo | ~$32K/mo | ~$320K/mo | NVMe read BW |
 | 5 | Hier. ANN + 1-bit, object storage | ~550 ms | ~$3.3K/mo | ~$1.3M/mo | ~$13M/mo | GET fees & 5 RTTs |
-| 6a | Hier. ANN + 1-bit + cache (L4 NVMe) | ~5 ms | ~$900/mo | ~$1.7K/mo | ~$13K/mo | NVMe BW (>600 QPS/node) |
-| 6b | Hier. ANN + 1-bit + cache (L4 DRAM) | ~4 ms | ~$2.5K/mo | ~$2.5K/mo | ~$8K–$10K/mo | NVMe IOPS (`100` 4K/q) |
+| 6a | Hier. ANN + 1-bit + cache (codes on NVMe) | ~5 ms | ~$900/mo | ~$1.7K/mo | ~$13K/mo | NVMe BW (>600 QPS/node) |
+| 6b | Hier. ANN + 1-bit + cache (codes in DRAM) | ~4 ms | ~$2.5K/mo | ~$2.5K/mo | ~$8K–$10K/mo | NVMe IOPS (`100` 4K/q) |
 
 Hierarchical clustering bounds cold RTTs and cuts scanned vectors `20,000x` (keeping idle storage at `$83/mo`).
 Tiered caching kills per-GET fees and network RTTs.
