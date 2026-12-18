@@ -12,14 +12,15 @@ Two cases (Case 2 and Case 5) are dead ends, and seeing why makes the final desi
 
 All rounded numbers come from [napkin-math](https://github.com/sirupsen/napkin-math), cross-checked against [ANN v3](https://turbopuffer.com/blog/ann-v3), [Dynamic Vector Rescoring](https://turbopuffer.com/blog/dynamic-vector-rescoring), and Terence Z. Liu's [ANN v3 case study](https://terencezl.github.io/blog/2026/02/03/case-study-turbopuffer-ann-v3/).
 
-| Tier | Latency | Throughput | Storage | Request / transfer |
+| Tier | Latency | Throughput | Storage | Request fee |
 |---|---|---|---|---|
 | L3 cache | 50 ns | 600 GB/s | included | $0 |
 | DRAM | 100 ns | 200 GB/s | $2.50/GB/mo | $0 |
 | Local NVMe | 150 µs | 5 GB/s | $0.05/GB/mo | $0 |
-| Object storage | 100 ms | 2 GB/s | $0.02/GB/mo | $0.40/1M GETs ($0/GB same-region) |
+| Object storage | 100 ms | 2 GB/s | $0.02/GB/mo | $0.40/1M GETs |
 
 We use `1 month ≈ 2.6 × 10^6 s`, a stateless compute node at `~$2,000/mo` (`48 vCPU`, `$0.00074/s`), and a storage-dense NVMe node at `~$800/mo` (`8 vCPU`, `64 GiB` RAM, `4.8 TB` NVMe) or `~$2,500/mo` (`32 vCPU`, `256 GiB` RAM, `>= 5 TB` NVMe).
+(Compute in the same region as object storage pays `$0/GB` transfer; cross-region adds `$0.02/GB`.)
 A 1024-d `f32` dot product runs `2,048` FLOPs over `4,096` bytes (`0.5 FLOPs/byte`), far below a CPU's `~10–40 FLOPs/byte` ridge point, so uncompressed vector search is bandwidth-bound at every tier.
 Target QPS decides which tier's cost dominates, so each case reports idle storage plus monthly cost at `1K QPS` (`2.6B` queries/mo) and `10K QPS` (`26B` queries/mo).
 
@@ -28,23 +29,21 @@ Target QPS decides which tier's cost dominates, so each case reports idle storag
 Store the `4 TB` raw vectors in object storage with no index and no cache, streaming all `4 TB` in `8 MiB` ranged GETs (`500K` GETs) per query for 100% recall.
 
 One node at `2 GB/s` takes `2,000 s` (33 minutes) per query (`0.0005 QPS`).
-Even if you fan out across 200 nodes, one query still takes `~10 s` and burns `~$400K/mo` in compute.
-
-At `1 QPS` (`2.6M` queries/mo), sustaining `2,000 s` of compute per query takes `2,000` VMs at `$2,000/mo` (`$4M/mo`), `500K` GETs/query cost `$520K/mo`, same-region transfer is `$0`, and idle storage is `$80/mo` — **`$4.52M/mo`** total.
-Because compute and GETs scale linearly while `$80/mo` stays fixed, `1K QPS` multiplies straight to **`~$4.5B/mo`** and `10K QPS` to **`~$45B/mo`**.
-Object storage makes idle bytes cheap, not `4 TB` scans.
+To reach `1 QPS` (`2.6M` queries/mo), we need `2,000` VMs at `$2,000/mo` (`$4M/mo`), `500K` GETs/query cost `$520K/mo`, and idle storage is `$80/mo` — **`$4.52M/mo`** total!
 
 ## Case 2: Exact Search with Tiered Caching
 
-What if you add DRAM and Local NVMe caches in front of object storage?
-This is a dead end.
+Adding DRAM and local NVMe caches in front of object storage helps, though exact search limits how effective caching can be.
+Because every query scans 100% of the 4 TB corpus, any cache smaller than 4 TB thrashes with a 0% hit rate.
+To avoid thrashing, the entire corpus must fit in the cache tier:
 
-Exact search touches 100% of the `4 TB` corpus on every query, so any cache smaller than `4 TB` thrashes at a 0% hit rate.
-Putting all `4 TB` on one Local NVMe node (`~$800/mo`) still takes `4,000 GB / 5 GB/s = 800 s` (13 minutes) per query (`0.001 QPS`, `~$0.80/query`).
-Putting all `4 TB` in DRAM takes `~21` RAM nodes (`~$25K/mo` floor) just to reach `~1 s` latency at `~1 QPS`, scaling to `~$25M/mo` at `1K QPS` and `~$250M/mo` at `10K QPS`.
+- **Local NVMe:** A single 4.8 TB node ($800/mo) reads at 5 GB/s, taking 800 seconds (~13 minutes) per query.
+  Sustaining 1 QPS requires 800 nodes at $640K/mo.
+- **DRAM:** Roughly 21 nodes with 192 GiB of RAM (~$25K/mo) deliver ~4 TB/s of aggregate bandwidth.
+  That 40x bandwidth advantage over NVMe brings latency down to ~1 second at 1 QPS and cuts costs by 25x, since we no longer need 800 replicas.
 
-You cannot cache your way out of scanning `4 TB`.
-You need an index that skips 99.99%+ of the corpus.
+While this is 180x cheaper than Case 1, spending $25K/mo ($300K/yr) for 1 QPS at 1-second latency is hard to justify for a secondary search feature, especially when a primary relational database handles thousands of QPS for a fraction of that cost.
+Reducing this further requires an index.
 
 ## Why Cluster Indexes Fit Object Storage
 
