@@ -12,12 +12,12 @@ Two cases (Case 2 and Case 5) are dead ends, and seeing why makes the final desi
 
 All rounded numbers come from [napkin-math](https://github.com/sirupsen/napkin-math), cross-checked against [ANN v3](https://turbopuffer.com/blog/ann-v3), [Dynamic Vector Rescoring](https://turbopuffer.com/blog/dynamic-vector-rescoring), and Terence Z. Liu's [ANN v3 case study](https://terencezl.github.io/blog/2026/02/03/case-study-turbopuffer-ann-v3/).
 
-| Tier | Latency | Throughput | Storage | Read cost |
+| Tier | Latency | Throughput | Storage | Request / transfer |
 |---|---|---|---|---|
-| L3 cache | 50 ns | 600 GB/s | included | ~free |
-| DRAM | 100 ns | 200 GB/s | $2.50/GB/mo | $0.004/TiB |
-| Local NVMe | 150 µs | 5 GB/s | $0.05/GB/mo | $0.20/TiB |
-| Object storage | 100 ms | 2 GB/s | $0.02/GB/mo | $0.30/TiB + $0.40/1M GETs |
+| L3 cache | 50 ns | 600 GB/s | included | $0 |
+| DRAM | 100 ns | 200 GB/s | $2.50/GB/mo | $0 |
+| Local NVMe | 150 µs | 5 GB/s | $0.05/GB/mo | $0 |
+| Object storage | 100 ms | 2 GB/s | $0.02/GB/mo | $0.40/1M GETs ($0/GB same-region) |
 
 We use `1 month ≈ 2.6 × 10^6 s`, a stateless compute node at `~$2,000/mo` (`48 vCPU`, `$0.00074/s`), and a storage-dense NVMe node at `~$800/mo` (`8 vCPU`, `64 GiB` RAM, `4.8 TB` NVMe) or `~$2,500/mo` (`32 vCPU`, `256 GiB` RAM, `>= 5 TB` NVMe).
 A 1024-d `f32` dot product runs `2,048` FLOPs over `4,096` bytes (`0.5 FLOPs/byte`), far below a CPU's `~10–40 FLOPs/byte` ridge point, so uncompressed vector search is bandwidth-bound at every tier.
@@ -30,8 +30,8 @@ Store the `4 TB` raw vectors in object storage with no index and no cache, strea
 One node at `2 GB/s` takes `2,000 s` (33 minutes) per query (`0.0005 QPS`).
 Even if you fan out across 200 nodes, one query still takes `~10 s` and burns `~$400K/mo` in compute.
 
-Idle storage is `$80/mo`.
-Each query costs `$0.20` in GETs plus `$1.48` in compute (`~$1.70/query`), totaling `~$4.4B/mo` at `1K QPS` and `~$44B/mo` at `10K QPS`.
+At `1 QPS` (`2.6M` queries/mo), sustaining `2,000 s` of compute per query takes `2,000` VMs at `$2,000/mo` (`$4M/mo`), `500K` GETs/query cost `$520K/mo`, same-region transfer is `$0`, and idle storage is `$80/mo` — **`$4.52M/mo`** total.
+Because compute and GETs scale linearly while `$80/mo` stays fixed, `1K QPS` multiplies straight to **`~$4.5B/mo`** and `10K QPS` to **`~$45B/mo`**.
 Object storage makes idle bytes cheap, not `4 TB` scans.
 
 ## Case 2: Exact Search with Tiered Caching
@@ -127,7 +127,7 @@ At **`10K QPS`**, the crossover flips: Case 6a needs `79 GB/s` of NVMe bandwidth
 
 | Case | Architecture | Data / Query | Latency (p50) | Max QPS / Node | Cost @ 1K QPS | Cost @ 10K QPS | Bottleneck |
 |---|---|---|---|---|---|---|---|
-| 1 | Exact, object storage | 4 TB (500K GETs) | ~33 min | 0.0005 | ~$4.4B/mo | ~$44B/mo | Scan volume & blob BW |
+| 1 | Exact, object storage | 4 TB (500K GETs) | ~33 min | 0.0005 | ~$4.5B/mo | ~$45B/mo | Scan volume & blob BW |
 | 2 | Exact + cache | 4 TB (0% reuse) | ~13 min (NVMe) / ~1 s (21 RAM) | 0.001 / 1 | ~$25M/mo | ~$250M/mo | Zero working-set cut |
 | 3 | Hierarchical ANN, object storage | 444 MB (1.1K GETs) | ~700 ms | ~4.5 | ~$1.6M/mo | ~$16M/mo | GET fees & 4 RTTs |
 | 4 | Hierarchical ANN + cache | 244 MB RAM + 200 MB NVMe | ~35 ms | ~25 | ~$32K/mo | ~$320K/mo | NVMe read BW |
