@@ -4,6 +4,7 @@ members = [
     "crates/tinytpuf-core",
     "crates/tinytpuf-gcs",
     "crates/tinytpuf-dst",
+    "crates/tinytpuf-probe",
 ]
 
 [workspace.package]
