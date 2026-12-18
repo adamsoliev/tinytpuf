@@ -39,7 +39,7 @@ Before pushing from macOS, run both native checks and the Linux cross-check gate
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo clippy --workspace --all-targets --target x86_64-unknown-linux-gnu -- -D warnings` (or `cargo zigbuild --workspace --target x86_64-unknown-linux-gnu` when linking Linux binaries)
+3. `cargo-zigbuild clippy --workspace --all-targets --target x86_64-unknown-linux-gnu.2.36 -- -D warnings`
 4. `cargo test --workspace`
 5. `cargo doc --workspace --no-deps`
 6. `mdbook build docs`
