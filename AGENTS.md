@@ -3,7 +3,7 @@
 ## Mission and Scope
 
 Keep `tinytpuf` lean (target 10–15k LOC excluding tests) and deeply focused on object-storage-native ANN (unfiltered and filtered, warm and cold, strong and eventual, under continuous update/delete churn).
-Reject scope creep outside the design document (`docs/src/design.md`): no FTS/BM25, `SparseKNN`, `Highlight`, `Fuzzy`, `GROUP BY`/`ORDER BY`, `Regex`/`Glob`, `patch_rows`/`patch_by_filter`/`delete_by_filter`, dynamic schemas, string document IDs, MUVERA, server-side `embed`, or multi-node routing.
+Reject scope creep outside the docs (`docs/src/`): no FTS/BM25, `SparseKNN`, `Highlight`, `Fuzzy`, `GROUP BY`/`ORDER BY`, `Regex`/`Glob`, `patch_rows`/`patch_by_filter`/`delete_by_filter`, dynamic schemas, string document IDs, MUVERA, server-side `embed`, or multi-node routing.
 
 ## Pull Request Discipline
 
@@ -28,9 +28,9 @@ Never enable simulation features in release builds; CI enforces this invariant.
 
 ## Documentation and Primary Sources
 
-Tag every architectural mechanism in `docs/src/design.md` as **confirmed turbopuffer (with URL)**, **not disclosed by turbopuffer**, or **our choice**.
+Tag every architectural mechanism in `docs/src/` as **confirmed turbopuffer (with URL)**, **not disclosed by turbopuffer**, or **our choice**.
 Read arXiv papers from their TeX source (`https://arxiv.org/src/{arxiv_id}`, cached under `~/.cache/arxiv/{arxiv_id}`), follow every `\input` and `\include`, keep paper terminology, and explicitly list every deviation.
-In `docs/src/design.md`, write prose paragraphs with one sentence per line, plain text or Unicode math (never LaTeX), clean ASCII diagrams, and problem-to-mechanism ordering.
+In `docs/src/`, write prose paragraphs with one sentence per line, plain text or Unicode math (never LaTeX), clean ASCII diagrams, and problem-to-mechanism ordering.
 Be ruthlessly concise: if a thing can be said in one word, use one word; if two words, two words; if one sentence, use one sentence, never two.
 Use natural technical voice: `I` for personal hypotheses, skepticism, and empirical checks; `we` when walking through derivations; `you` when addressing the reader's tradeoffs and choices.
 Link sources inline as Markdown links instead of printing raw URLs, and omit metadata the reader can find by clicking the link.

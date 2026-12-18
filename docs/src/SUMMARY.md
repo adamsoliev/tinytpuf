@@ -1,3 +1,3 @@
 # Summary
 
-- [Design](design.md)
+- [Napkin Math](napkin-math.md)
