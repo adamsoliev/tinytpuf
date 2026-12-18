@@ -134,7 +134,6 @@ Tiered caching kills per-GET fees and network RTTs.
 - [ANN v3](https://turbopuffer.com/blog/ann-v3) — roofline framing, hierarchical SPFresh clustering, 1-bit quantization, and `VPOPCNTDQ`.
 - [Case Study: turbopuffer ANN v3](https://terencezl.github.io/blog/2026/02/03/case-study-turbopuffer-ann-v3/) — DRAM vs. NVMe placement for RaBitQ codes, instance-shape cost analysis, and `f16`/`int8` rerank precision tradeoffs.
 - [Dynamic Vector Rescoring](https://turbopuffer.com/blog/dynamic-vector-rescoring) — confidence-bounded reranking over `< 1%` of candidates.
-- [A Billion Vectors, One Bucket, One Second](https://spiraldb.com/blog/a-billion-vectors-in-a-bucket) — Case 5 in practice (uncached object-storage IVF + split 4-bit RaBitQ for low-QPS cold search).
 - [turbopuffer Architecture](https://turbopuffer.com/docs/architecture) — object-storage-native cold/warm caching.
 - [RaBitQ](https://arxiv.org/abs/2405.12497) — 1-bit quantization with unbiased estimator and error bound.
 - [SPFresh](https://arxiv.org/abs/2410.14452) — incremental balanced clustering for billion-scale search.
