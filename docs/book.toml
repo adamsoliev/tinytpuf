@@ -1,0 +1,9 @@
+[book]
+title = "tinytpuf Design"
+authors = ["tinytpuf contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
