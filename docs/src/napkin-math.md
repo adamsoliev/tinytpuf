@@ -54,10 +54,10 @@ Cluster indexes (IVF, [SPFresh](https://arxiv.org/abs/2410.14452)) pack nearby v
 Nesting centroids with a `~100x` branching factor ([ANN v3](https://turbopuffer.com/blog/ann-v3)) fixes this:
 
 ```
-Root centroids   1K   (3.9 MiB)  probe all    -> 3.9 MiB (  1 GET)
-Mid centroids    100K (391 MiB)  probe 100    ->  39 MiB (100 GETs)
-Leaf centroids   10M  (38 GiB)   probe 500    -> 195 MiB (500 GETs)
-Data vectors     1B   (3.7 TiB)  probe 500    -> 195 MiB (500 GETs)
+Root centroids   1K   (3.9 MiB)  probe all          -> 3.9 MiB (  1 GET)
+Mid centroids    100K (391 MiB)  probe 100 clusters ->  39 MiB (100 GETs)
+Leaf centroids   10M  ( 38 GiB)  probe 500 clusters -> 195 MiB (500 GETs)
+Data vectors     1B   (3.7 TiB)  probe 500 clusters -> 195 MiB (500 GETs)
 ```
 
 Cold queries take at most **4 parallel RTTs**, centroids add only `~1%` storage (`38.5 GiB`), and probing `500` leaf clusters (`50,000` vectors = `0.005%` of the corpus) cuts reads per query from `3.7 TiB` to `434 MiB` (`9,000x` less).
@@ -82,7 +82,16 @@ NVMe bandwidth is the wall: every query drags `195 MiB` of full `f32` vectors of
 ## Case 5: Hierarchical ANN + 1-Bit Quantization from Object Storage
 
 1-bit quantization ([RaBitQ](https://arxiv.org/abs/2405.12497)) compresses each `32`-bit float dimension down to a single sign bit, shrinking a `4 KiB` vector to `~150 B` (`128 B` bit-vector + metadata, a `~27x` reduction).
-Across all four tree levels, the entire quantized index takes just `141 GiB`, stored alongside the `3.7 TiB` of raw vectors (`$79/mo`).
+Across all four tree levels, the entire quantized index takes just `141 GiB`, stored alongside the `3.7 TiB` of raw vectors (`$79/mo`):
+
+```
+Root centroids   1K   (146 KiB)  probe all          -> 146 KiB (  1 GET)
+Mid centroids    100K ( 14 MiB)  probe 100 clusters -> 1.4 MiB (100 GETs)
+Leaf centroids   10M  (1.4 GiB)  probe 500 clusters -> 7.2 MiB (500 GETs)
+Data codes       1B   (140 GiB)  probe 500 clusters -> 7.2 MiB (500 GETs)
+Raw vectors      1B   (3.7 TiB)  rerank 100 vectors -> 400 KiB (100 GETs)
+```
+
 Because 1-bit distances are approximate, search runs in two stages:
 
 - **Coarse tree traversal (`4` RTTs, `1,101` GETs):** Scans quantized clusters to narrow candidates down to the top `~100` survivors (`~16 MiB` transferred).
